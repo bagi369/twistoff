@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="15">
+  <rect width="760" height="330" fill="#fff"/>
+  <defs><pattern id="foil" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="6" height="6" fill="#c9ced6"/><rect width="2" height="6" fill="#aeb5c0"/></pattern></defs>
+
+  <text x="190" y="34" text-anchor="middle" font-weight="600" fill="#1b1d22">From the side</text>
+  <!-- cap body -->
+  <path d="M96 86 h188 a10 10 0 0 1 10 10 v110 h-208 v-110 a10 10 0 0 1 10 -10z" fill="#d6301f"/>
+  <!-- foil strip over the top, down both sides, folded under -->
+  <path d="M86 208 v-112 a14 14 0 0 1 14 -14 h180 a14 14 0 0 1 14 14 v112" fill="none" stroke="url(#foil)" stroke-width="12"/>
+  <rect x="80" y="204" width="52" height="11" fill="url(#foil)"/>
+  <rect x="248" y="204" width="52" height="11" fill="url(#foil)"/>
+  <!-- tape -->
+  <rect x="78" y="215" width="56" height="4" fill="#4a90d9"/>
+  <rect x="246" y="215" width="56" height="4" fill="#4a90d9"/>
+  <!-- trackpad -->
+  <rect x="40" y="219" width="300" height="12" rx="3" fill="#e6e8ec" stroke="#b9bec8"/>
+  <text x="190" y="252" text-anchor="middle" fill="#555b66">one layer of clear tape (blue), then the trackpad</text>
+  <text x="190" y="140" text-anchor="middle" fill="#fff">bottle cap</text>
+  <text x="190" y="64" text-anchor="middle" fill="#1b1d22">one strip of kitchen foil, 7 mm wide</text>
+  <text x="190" y="290" text-anchor="middle" fill="#1b1d22">Hold the foil on the sides.</text>
+
+  <text x="560" y="34" text-anchor="middle" font-weight="600" fill="#1b1d22">From underneath</text>
+  <circle cx="560" cy="160" r="104" fill="#d6301f"/>
+  <circle cx="560" cy="160" r="90" fill="#b32617"/>
+  <rect x="454" y="135" width="52" height="50" rx="4" fill="url(#foil)"/>
+  <rect x="614" y="135" width="52" height="50" rx="4" fill="url(#foil)"/>
+  <circle cx="560" cy="237" r="17" fill="#f3e3b3"/>
+  <line x1="480" y1="118" x2="640" y2="118" stroke="#fff" stroke-width="1.5"/>
+  <path d="M480 112v12M640 112v12" stroke="#fff" stroke-width="1.5"/>
+  <text x="560" y="108" text-anchor="middle" fill="#fff">15 mm or more</text>
+  <text x="560" y="166" text-anchor="middle" fill="#fff">foil feet</text>
+  <text x="560" y="210" text-anchor="middle" fill="#fff">paper foot</text>
+  <text x="560" y="290" text-anchor="middle" fill="#1b1d22">The paper foot only stops it tipping.</text>
+</svg>
