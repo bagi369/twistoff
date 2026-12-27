@@ -16,8 +16,11 @@ typedef void (*FrameHandler)(const KnobTouch *touches, int n, double t);
 const char *pf_trackpad_start(FrameHandler handler);
 void pf_trackpad_size(float *width, float *height);  // millimetres
 
-void pf_tick(bool strong);          // one haptic click
-bool pf_firm_clicks(bool on);       // play them on the trackpad's motor directly; returns whether it will
+bool pf_tick(bool strong);          // one haptic click; false if it is too soon after the last
+
+// Apple's own haptics, or one of three strengths played on the trackpad's motor directly.
+typedef enum { FIRM_APPLE, FIRM_LIGHT, FIRM_MEDIUM, FIRM_STRONG, FIRM_NONE } Firmness;
+Firmness pf_firmness(Firmness wanted);  // returns what it will be
 void pf_hold_pointer(bool hold);    // stop the pointer moving while the knob is in use
 
 // The key that says a swipe is meant for the knob.
