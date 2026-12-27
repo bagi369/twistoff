@@ -174,18 +174,19 @@ bool pf_firm_clicks(bool on) {
     return firm;
 }
 
-void pf_tick(bool strong) {
+bool pf_tick(bool strong) {
     static double last;
     double now = pf_now();
-    if (now - last < 0.03 && !strong) return;  // faster than this is a buzz, not clicks
+    if (now - last < 0.03 && !strong) return false;  // faster than this is a buzz, not clicks
     last = now;
     if (firm) {
         dispatch_async_f(motor, strong ? &firm : NULL, play);
-        return;
+        return true;
     }
     [[NSHapticFeedbackManager defaultPerformer]
         performFeedbackPattern:strong ? NSHapticFeedbackPatternLevelChange : NSHapticFeedbackPatternAlignment
                performanceTime:NSHapticFeedbackPerformanceTimeNow];
+    return true;
 }
 
 void pf_hold_pointer(bool hold) { CGAssociateMouseAndMouseCursorPosition(!hold); }

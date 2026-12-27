@@ -36,7 +36,8 @@ There are three ways to turn it, and all of them work at any time:
 - **Turn two fingers** like the lid of a jar, with no key held.
 - **Twist a cap.** Press it to mute.
 
-From silent to full is 16 clicks, unless you change it, the same steps as the volume keys, but it moves smoothly in between.
+Every change clicks. From silent to full is 100 clicks, one for every 1%, unless you choose fewer and larger steps. If you
+turn faster than the trackpad can click, each click moves it a little further.
 
 ### Make it yours
 

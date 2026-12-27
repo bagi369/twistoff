@@ -33,7 +33,7 @@ static const struct { const char *name; float normal, low, high; } kSettings[SET
     [KEY] = { "key", KEY_OPTION, 0, KEY_NONE },
     [TWIST] = { "twist", 1, 0, 1 },
     [SPEED_UP] = { "speed", 1, 0.25f, 3 },
-    [CLICKS] = { "clicks", 1, 0, 4 },      // which of kClicks
+    [CLICKS] = { "clicks", 4, 0, 5 },      // which of kClicks
     [FIRM] = { "firmClicks", 0, 0, 1 },
     [REVERSE] = { "reverse", 0, 0, 1 },
     [LOOK] = { "look", LOOK_CAP, 0, LOOK_RING },
@@ -44,7 +44,7 @@ static const struct { const char *name; float normal, low, high; } kSettings[SET
     [PLACE] = { "place", AT_POINTER, 0, NOWHERE },
     [STAY] = { "stay", 0.6f, 0.1f, 3 },
 };
-static const int kClicks[] = { 8, 16, 32, 64, 0 };  // from one end to the other
+static const int kClicks[] = { 8, 16, 32, 64, 100, 0 };  // from one end to the other
 static float set[SETTINGS];
 
 // The app lives until you quit it, so its few objects do too. Under ARC this is just x.
@@ -62,7 +62,8 @@ static bool held;
 static int current = -1;       // which learned cap is in use, or -1 for fingers
 static int steps;              // net arrow presses since pick-up
 static float turned;           // clicks since pick-up, after speed and direction
-static float level, level_from, level_set;  // volume or brightness while held; kept here so that small turns add up
+static float level, level_from;  // volume or brightness while held
+static float place;            // where the hand has turned it to; the level follows in clicks
 static bool muted, muted_from;
 static int notch;              // the last step it clicked at
 static bool at_limit;
@@ -195,30 +196,35 @@ static void show_message(NSString *big, NSString *label, double seconds) {
 static float read_level(void) { return current_action() == VOLUME ? pf_volume() : pf_brightness(); }
 
 static void write_level(float value) {
-    level_set = value;
+    level = value;
     if (current_action() == VOLUME) pf_set_volume(value);
     else pf_set_brightness(value);
 }
 
-static void click(bool strong) { if (kClicks[(int)set[CLICKS]]) pf_tick(strong); }
+static bool click(bool strong) { return !kClicks[(int)set[CLICKS]] || pf_tick(strong); }
 
+// The level only moves together with a click, so every change can be felt. If
+// the hand is too quick for the motor, the next click brings a larger step.
 static void turn_level(float move) {
-    if (level < 0 || move == 0) return;
-    if (move > 0 && muted) pf_set_muted(muted = false);
+    if (level < 0) return;
     float low = current_action() == BRIGHTNESS ? fminf(DIMMEST, level_from) : 0;
-    float want = level + move * SPEED, at = 0;
-    level = fminf(1, fmaxf(low, want));
-    bool end = level != want;
-    if (level != level_set && (end || fabsf(level - level_set) > 0.004f)) write_level(level);
-    at = level * kClicks[(int)set[CLICKS]];
-    if (end) {                                    // one firm click at the end, then nothing
-        if (!at_limit) click(true);
-        notch = (int)roundf(at);
-    } else if (fabsf(at - notch) > 0.6f) {
-        click(false);
-        notch = (int)roundf(at);
+    float want = place + move * SPEED;
+    place = fminf(1, fmaxf(low, want));
+    bool end = place != want;
+    int clicks = kClicks[(int)set[CLICKS]];
+    float next = level;
+    if (end || !clicks) next = place;
+    else if (fabsf(place * clicks - notch) > 0.6f) next = fmaxf(low, roundf(place * clicks) / clicks);
+    bool unmute = muted && (next > level || (end && move > 0));
+
+    if (next != level || unmute || (end && !at_limit)) {  // a firm click at the end, then nothing
+        if (!click(end)) return;                          // too soon; the next frame tries again
+        if (unmute) pf_set_muted(muted = false);
+        if (next != level) write_level(next);
+        notch = (int)roundf(place * clicks);
+        update_dial();
     }
-    at_limit = end || (at_limit && (level < low + 0.02f || level > 0.98f));  // a tremble is not a new arrival
+    at_limit = end || (at_limit && (place < low + 0.02f || place > 0.98f));  // a tremble is not a new arrival
 }
 
 static void press_arrows(void) {
@@ -241,9 +247,9 @@ static void pressed(void) {
 // It was a swipe after all, so leave things as they were.
 static void put_back(void) {
     if (current_action() == ARROWS || level < 0) return;
-    if (level_set != level_from) write_level(level_from);
+    if (level != level_from) write_level(level_from);
     if (muted != muted_from) pf_set_muted(muted_from);
-    level = level_from;
+    place = level_from;
     muted = muted_from;
     turned = 0;
     update_dial();
@@ -270,7 +276,7 @@ static void use(KnobOut o) {
         steps = 0;
         turned = 0;
         at_limit = false;
-        level = level_from = level_set = read_level();
+        level = level_from = place = read_level();
         muted = muted_from = current_action() == VOLUME && pf_muted();
         notch = (int)roundf(level * kClicks[(int)set[CLICKS]]);
         if (set[PLACE] != NOWHERE) show_dial((int)set[PLACE], set[SIZE]);
@@ -285,7 +291,7 @@ static void use(KnobOut o) {
     float move = o.move * set[SPEED_UP] * (set[REVERSE] ? -1 : 1);
     turned += move;
     if (current_action() == ARROWS) press_arrows();
-    else turn_level(move);
+    else if (o.held || move != 0) turn_level(move);
     if (o.began || o.move != 0) update_dial();
     if (o.mistake) put_back();
     if (o.ended) {
@@ -557,7 +563,7 @@ static void make_settings_window(void) {
     add_heading(@"How it feels");
     add_slider(SPEED_UP, @"Speed");
     add_choice(CLICKS, @"Clicks", @[ @"8 from end to end", @"16 from end to end", @"32 from end to end",
-                                     @"64 from end to end", @"None" ]);
+                                     @"64 from end to end", @"100, one for every 1%", @"None" ]);
     add_switch(FIRM, @"Firmer clicks");
     add_switch(REVERSE, @"Turn the other way round");
     add_heading(@"The dial");

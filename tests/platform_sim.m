@@ -156,7 +156,15 @@ const char *pf_trackpad_start(FrameHandler h) {
 
 void pf_trackpad_size(float *width, float *height) { *width = 130; *height = 80; }
 
-void pf_tick(bool strong) { ticks++; printf("tick %d%s  volume %.2f brightness %.2f\n", ticks, strong ? " firm" : "", volume, brightness); fflush(stdout); }
+bool pf_tick(bool strong) {
+    static double last;
+    double now = pf_now();
+    if (now - last < 0.03 && !strong) return false;
+    last = now;
+    ticks++; printf("tick %d%s  volume %.2f brightness %.2f\n", ticks, strong ? " firm" : "", volume, brightness);
+    fflush(stdout);
+    return true;
+}
 bool pf_firm_clicks(bool on) { return on; }
 bool pf_key_down(Key key) { return option && (int)key == (getenv("HOLD") ? atoi(getenv("HOLD")) : 0); }
 float pf_brightness(void) { return brightness; }
