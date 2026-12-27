@@ -25,27 +25,55 @@ static const double FADE = 0.2;
 // Every setting is a number with a name, so they can be set from the terminal too:
 //   defaults write twistoff speed 1.5
 
-enum { ACTION, KEY, TWIST, SPEED_UP, CLICKS, FIRM, REVERSE, LOOK, RED, GREEN, BLUE, SIZE, PLACE, STAY, SETTINGS };
-enum { AT_POINTER, AT_CENTER, AT_BOTTOM, AT_CORNER, NOWHERE };
+enum { ACTION, KEY, TWIST, SPEED_UP, CLICKS, FIRM, REVERSE, LOOK, RED, GREEN, BLUE, SIZE, PLACE, STAY,
+       BOOST, ACCENT, END, SOUND, LOUDEST, RING, BACK, OPACITY, NUMBER, ICON, HELLO, SETTINGS };
+enum { AT_POINTER, AT_CENTER, AT_BOTTOM, AT_CORNER, AT_TOP, AT_LEFT_CORNER, NOWHERE };
+enum { END_NOTHING, END_ONE, END_TWO };
 
 static const struct { const char *name; float normal, low, high; } kSettings[SETTINGS] = {
     [ACTION] = { "action", VOLUME, 0, ACTIONS - 1 },
     [KEY] = { "key", KEY_OPTION, 0, KEY_NONE },
     [TWIST] = { "twist", 1, 0, 1 },
     [SPEED_UP] = { "speed", 1, 0.25f, 3 },
-    [CLICKS] = { "clicks", 4, 0, 5 },      // which of kClicks
-    [FIRM] = { "firmClicks", 0, 0, 1 },
+    [CLICKS] = { "clicks", 2, 0, 5 },      // which of kClicks
+    [FIRM] = { "firmClicks", FIRM_MEDIUM, 0, FIRM_NONE },
     [REVERSE] = { "reverse", 0, 0, 1 },
-    [LOOK] = { "look", LOOK_CAP, 0, LOOK_RING },
+    [LOOK] = { "look", LOOK_CAP, 0, LOOK_DOTS },
     [RED] = { "red", 0.84f, 0, 1 },
     [GREEN] = { "green", 0.19f, 0, 1 },
     [BLUE] = { "blue", 0.14f, 0, 1 },
     [SIZE] = { "size", 240, 120, 400 },
     [PLACE] = { "place", AT_POINTER, 0, NOWHERE },
     [STAY] = { "stay", 0.6f, 0.1f, 3 },
+    [BOOST] = { "boost", 0, 0, 2 },        // which of kBoosts
+    [ACCENT] = { "accents", 0, 0, 3 },     // which of kAccents
+    [END] = { "end", END_ONE, 0, END_TWO },
+    [SOUND] = { "sound", 0, 0, 4 },        // which of kSounds
+    [LOUDEST] = { "loudest", 1, 0.1f, 1 },
+    [RING] = { "ring", RING_AUTO, 0, RING_HEAT },
+    [BACK] = { "background", BACK_DARK, 0, BACK_NONE },
+    [OPACITY] = { "opacity", 1, 0.3f, 1 },
+    [NUMBER] = { "number", 1, 0, 1 },
+    [ICON] = { "icon", 0, 0, 4 },          // which of kIcons
+    [HELLO] = { "hello", 1, 0, 1 },
 };
 static const int kClicks[] = { 8, 16, 32, 64, 100, 0 };  // from one end to the other
+static const float kBoosts[] = { 0, 1, 2.5f };              // how much further a quick turn goes
+static const int kAccents[] = { 0, 2, 4, 10 };              // parts of the range with a stronger click between them
+static NSString *const kSounds[] = { nil, @"Tink", @"Pop", @"Bottle", @"Morse" };  // these come with macOS
+static NSString *const kIcons[] = { @"◉", @"♪", @"◐", @"✺", @"⌾" };
 static float set[SETTINGS];
+
+// A few settings at once, for how it feels.
+static const struct { NSString *name; float clicks, firm, accent, end, sound, boost; } kFeels[] = {
+    { @"Whisper", 1, FIRM_LIGHT, 0, END_NOTHING, 0, 0 },
+    { @"Every percent", 4, FIRM_MEDIUM, 3, END_ONE, 0, 0 },
+    { @"Volume keys", 1, FIRM_MEDIUM, 0, END_ONE, 0, 0 },
+    { @"Bank vault", 2, FIRM_STRONG, 2, END_TWO, 0, 0 },
+    { @"Soda bottle", 0, FIRM_STRONG, 0, END_TWO, 3, 0 },
+    { @"DJ", 4, FIRM_LIGHT, 1, END_TWO, 0, 2 },
+};
+enum { FEELS = sizeof kFeels / sizeof *kFeels };
 
 // The app lives until you quit it, so its few objects do too. Under ARC this is just x.
 #if __has_feature(objc_arc)
@@ -67,6 +95,8 @@ static float place;            // where the hand has turned it to; the level fol
 static bool muted, muted_from;
 static int notch;              // the last step it clicked at
 static bool at_limit;
+static float pace;             // clicks a second, smoothed
+static float opacity = 1;      // of the dial, until it fades
 static double last_frame, leave_at;
 static NSPanel *panel;
 static DialView *dial;
@@ -92,6 +122,8 @@ static void dress(DialView *d, int cap) {
     d.red = c[0];
     d.green = c[1];
     d.blue = c[2];
+    d.ring = (Ring)set[RING];
+    d.back = (Back)set[BACK];
 }
 
 static void update_dial(void) {
@@ -107,6 +139,7 @@ static void update_dial(void) {
     } else {
         dial.big = muted ? @"mute" : [NSString stringWithFormat:@"%.0f", level * 100];
         dial.label = action == VOLUME ? @"volume" : @"brightness";
+        if (!set[NUMBER]) { dial.big = muted ? @"mute" : @""; dial.label = @""; }
         dial.value = muted ? 0 : level;
         dial.degrees = (level - 0.5f) * 270;  // the mark points at the end of the ring
     }
@@ -143,11 +176,13 @@ static NSPoint corner_for(int place, CGFloat size) {
     if (place == AT_CENTER || place == AT_BOTTOM) x = NSMidX(f) - size / 2;
     if (place == AT_CENTER) y = NSMidY(f) - size / 2;
     if (place == AT_BOTTOM) y = NSMinY(f) + 2 * edge;
+    if (place == AT_TOP) { x = NSMidX(f) - size / 2; y = NSMaxY(f) - size - edge; }
+    if (place == AT_LEFT_CORNER) { x = NSMinX(f) + edge; y = NSMaxY(f) - size - edge; }
     if (place == AT_CORNER) { x = NSMaxX(f) - size - edge; y = NSMaxY(f) - size - edge; }
     return NSMakePoint(fmin(fmax(x, NSMinX(f)), NSMaxX(f) - size), fmin(fmax(y, NSMinY(f)), NSMaxY(f) - size));
 }
 
-static void show_dial(int place, CGFloat size) {
+static void show_dial(int place, CGFloat size, float alpha) {
     if (!panel) {
         NSRect frame = NSMakeRect(0, 0, size, size);
         panel = [[NSPanel alloc] initWithContentRect:frame
@@ -172,7 +207,7 @@ static void show_dial(int place, CGFloat size) {
     bool near = place == AT_POINTER && hypot(was.origin.x - corner.x, was.origin.y - corner.y) < size / 4;
     if (![panel isVisible] || was.size.width != size || !near)
         [panel setFrame:NSMakeRect(corner.x, corner.y, size, size) display:YES];
-    [panel setAlphaValue:1];
+    [panel setAlphaValue:opacity = alpha];
     [panel orderFrontRegardless];
     run_timer();
 }
@@ -180,7 +215,7 @@ static void show_dial(int place, CGFloat size) {
 static void leave_after(double seconds) { leave_at = pf_now() + seconds; }
 
 static void show_message(NSString *big, NSString *label, double seconds) {
-    show_dial(AT_POINTER, MESSAGE_SIZE);
+    show_dial(AT_POINTER, MESSAGE_SIZE, 1);
     take_events(false);
     dress(dial, -1);
     dial.big = big;
@@ -201,30 +236,60 @@ static void write_level(float value) {
     else pf_set_brightness(value);
 }
 
-static bool click(bool strong) { return !kClicks[(int)set[CLICKS]] || pf_tick(strong); }
+static void play_sound(void) {
+    static NSSound *sound;
+    static int loaded;
+    int i = (int)set[SOUND];
+    if (i != loaded) sound = i ? KEEP([NSSound soundNamed:kSounds[i]]) : nil;
+    loaded = i;
+    [sound stop];  // or a quick turn would only be heard once
+    [sound play];
+}
+
+static bool click(bool strong) {
+    if (!kClicks[(int)set[CLICKS]]) return true;
+    if (!pf_tick(strong)) return false;
+    play_sound();
+    return true;
+}
+
+static void click_at_end(void) {
+    if (set[END] == END_NOTHING) return;
+    click(true);
+    if (set[END] == END_TWO) [app performSelector:@selector(clickAgain) withObject:nil afterDelay:0.09];
+}
+
+// Does going from one level to another reach or pass a mark, such as every 10%?
+static bool passes_mark(float from, float to) {
+    float marks = kAccents[(int)set[ACCENT]], e = 0.001f;
+    if (to > from) return floorf(to * marks + e) > floorf(from * marks + e);
+    return ceilf(to * marks - e) < ceilf(from * marks - e);
+}
 
 // The level only moves together with a click, so every change can be felt. If
 // the hand is too quick for the motor, the next click brings a larger step.
 static void turn_level(float move) {
     if (level < 0) return;
     float low = current_action() == BRIGHTNESS ? fminf(DIMMEST, level_from) : 0;
+    float high = current_action() == VOLUME ? fmaxf(set[LOUDEST], level_from) : 1;  // if it was louder already, let it be
     float want = place + move * SPEED;
-    place = fminf(1, fmaxf(low, want));
+    place = fminf(high, fmaxf(low, want));
     bool end = place != want;
     int clicks = kClicks[(int)set[CLICKS]];
     float next = level;
     if (end || !clicks) next = place;
-    else if (fabsf(place * clicks - notch) > 0.6f) next = fmaxf(low, roundf(place * clicks) / clicks);
+    else if (fabsf(place * clicks - notch) > 0.6f) next = fminf(high, fmaxf(low, roundf(place * clicks) / clicks));
     bool unmute = muted && (next > level || (end && move > 0));
 
     if (next != level || unmute || (end && !at_limit)) {  // a firm click at the end, then nothing
-        if (!click(end)) return;                          // too soon; the next frame tries again
+        if (end && !at_limit && set[END] != END_NOTHING) click_at_end();
+        else if ((next != level || unmute) && !click(passes_mark(level, next))) return;  // too soon; the next frame tries again
         if (unmute) pf_set_muted(muted = false);
         if (next != level) write_level(next);
         notch = (int)roundf(place * clicks);
         update_dial();
     }
-    at_limit = end || (at_limit && (place < low + 0.02f || place > 0.98f));  // a tremble is not a new arrival
+    at_limit = end || (at_limit && (place < low + 0.02f || place > high - 0.02f));  // a tremble is not a new arrival
 }
 
 static void press_arrows(void) {
@@ -265,6 +330,15 @@ static void print_turns(KnobOut o) {
     if (o.began || o.clicks || o.ended) fflush(stdout);
 }
 
+// A quick turn goes further, if that is wanted.
+static float boosted(float move) {
+    static double before;
+    double now = pf_now(), dt = fmin(0.05, fmax(0.004, now - before));
+    before = now;
+    pace += (fabsf(move) / (float)dt - pace) * 0.2f;
+    return move * (1 + kBoosts[(int)set[BOOST]] * fminf(1, pace / 12));
+}
+
 static void use(KnobOut o) {
     held = o.held;
     if (o.began) {
@@ -276,10 +350,11 @@ static void use(KnobOut o) {
         steps = 0;
         turned = 0;
         at_limit = false;
+        pace = 0;
         level = level_from = place = read_level();
         muted = muted_from = current_action() == VOLUME && pf_muted();
         notch = (int)roundf(level * kClicks[(int)set[CLICKS]]);
-        if (set[PLACE] != NOWHERE) show_dial((int)set[PLACE], set[SIZE]);
+        if (set[PLACE] != NOWHERE) show_dial((int)set[PLACE], set[SIZE], set[OPACITY]);
         else [panel orderOut:nil];
         dial.pressed = pressed;
         dress(dial, current);
@@ -288,7 +363,7 @@ static void use(KnobOut o) {
         take_events(true);
         hold_pointer(true);
     }
-    float move = o.move * set[SPEED_UP] * (set[REVERSE] ? -1 : 1);
+    float move = boosted(o.move) * set[SPEED_UP] * (set[REVERSE] ? -1 : 1);
     turned += move;
     if (current_action() == ARROWS) press_arrows();
     else if (o.held || move != 0) turn_level(move);
@@ -314,8 +389,8 @@ static void save_caps(void) {
 // Puts the settings that others keep a copy of where they belong.
 static void apply_settings(void) {
     knob.only_asked = !set[TWIST];
-    if (set[FIRM]) set[FIRM] = pf_firm_clicks(true);
-    else pf_firm_clicks(false);
+    set[FIRM] = pf_firmness((Firmness)set[FIRM]);
+    [[status button] setTitle:kIcons[(int)set[ICON]]];
 }
 
 static void change(int i, float value) {
@@ -466,13 +541,13 @@ static void on_frame(const KnobTouch *all, int n, double t) {
 
 // ---- The settings window ----
 
-enum { WIDTH = 640, HEIGHT = 580, ROW = 34, LEFT = 170 };
-static CGFloat row_y;
+enum { WIDTH = 900, HEIGHT = 700, ROW = 34, LEFT = 170, COLUMN = 450 };
+static CGFloat row_y, column;
 static NSTextField *readouts[SETTINGS];
 static NSView *controls[SETTINGS];
 
 static NSTextField *add_text(NSString *text, CGFloat x, CGFloat width, bool bold, bool right) {
-    NSTextField *t = [[NSTextField alloc] initWithFrame:NSMakeRect(x, row_y + 2, width, 18)];
+    NSTextField *t = [[NSTextField alloc] initWithFrame:NSMakeRect(column + x, row_y + 2, width, 18)];
     [t setStringValue:text];
     [t setEditable:NO];
     [t setBezeled:NO];
@@ -501,13 +576,13 @@ static void add_control(int i, NSString *label, NSControl *c) {
 }
 
 static void add_choice(int i, NSString *label, NSArray *names) {
-    NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(LEFT - 3, row_y - 3, 220, 26) pullsDown:NO];
+    NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(column + LEFT - 3, row_y - 3, 230, 26) pullsDown:NO];
     for (NSString *name in names) [b addItemWithTitle:name];
     add_control(i, label, b);
 }
 
 static void add_slider(int i, NSString *label) {
-    NSSlider *s = [[NSSlider alloc] initWithFrame:NSMakeRect(LEFT, row_y, 160, 22)];
+    NSSlider *s = [[NSSlider alloc] initWithFrame:NSMakeRect(column + LEFT, row_y, 160, 22)];
     [s setMinValue:kSettings[i].low];
     [s setMaxValue:kSettings[i].high];
     [s setContinuous:YES];
@@ -516,7 +591,7 @@ static void add_slider(int i, NSString *label) {
 }
 
 static void add_switch(int i, NSString *title) {
-    NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(LEFT - 2, row_y, 250, 22)];
+    NSButton *b = [[NSButton alloc] initWithFrame:NSMakeRect(column + LEFT - 2, row_y, 260, 22)];
     [b setButtonType:NSButtonTypeSwitch];
     [b setTitle:title];
     add_control(i, nil, b);
@@ -536,13 +611,17 @@ static void refresh_settings(void) {
     [readouts[SPEED_UP] setStringValue:[NSString stringWithFormat:@"%.2f×", set[SPEED_UP]]];
     [readouts[SIZE] setStringValue:[NSString stringWithFormat:@"%.0f pt", set[SIZE]]];
     [readouts[STAY] setStringValue:[NSString stringWithFormat:@"%.1f s", set[STAY]]];
+    [readouts[LOUDEST] setStringValue:[NSString stringWithFormat:@"%.0f%%", set[LOUDEST] * 100]];
+    [readouts[OPACITY] setStringValue:[NSString stringWithFormat:@"%.0f%%", set[OPACITY] * 100]];
 
     CGFloat size = set[SIZE] / 2;  // half size
-    [preview setFrame:NSMakeRect(520 - size / 2, 350 - size / 2, size, size)];
+    [preview setFrame:NSMakeRect(COLUMN + 225 - size / 2, HEIGHT - 120 - size / 2, size, size)];
     dress(preview, -1);
     bool arrows = set[ACTION] == ARROWS;
     preview.big = arrows ? @"+3" : @"60";
     preview.label = arrows ? @"arrow keys" : set[ACTION] == BRIGHTNESS ? @"brightness" : @"volume";
+    if (!arrows && !set[NUMBER]) preview.big = preview.label = @"";
+    [preview setAlphaValue:set[OPACITY]];
     preview.value = arrows ? -1 : 0.6f;
     preview.degrees = arrows ? 51 : 27;
     [preview setHidden:set[PLACE] == NOWHERE];
@@ -555,6 +634,7 @@ static void make_settings_window(void) {
                                            backing:NSBackingStoreBuffered defer:NO];
     [window setTitle:@"Twistoff Settings"];
     [window setReleasedWhenClosed:NO];
+    column = 0;
     row_y = HEIGHT - 40;
     add_heading(@"What it does");
     add_choice(ACTION, @"Fingers control", @[ kActionNames[0], kActionNames[1], kActionNames[2] ]);
@@ -562,25 +642,41 @@ static void make_settings_window(void) {
     add_switch(TWIST, @"Twist two fingers with no key held");
     add_heading(@"How it feels");
     add_slider(SPEED_UP, @"Speed");
+    add_choice(BOOST, @"Quick turns", @[ @"Go no further", @"Go a little further", @"Go much further" ]);
     add_choice(CLICKS, @"Clicks", @[ @"8 from end to end", @"16 from end to end", @"32 from end to end",
                                      @"64 from end to end", @"100, one for every 1%", @"None" ]);
-    add_switch(FIRM, @"Firmer clicks");
+    add_choice(FIRM, @"Click strength", @[ @"Gentle (Apple's own)", @"Firm 1: light", @"Firm 2: medium",
+                                           @"Firm 3: strong", @"No vibration" ]);
+    add_choice(ACCENT, @"Stronger click", @[ @"Nowhere", @"Halfway", @"At every quarter", @"At every 10%" ]);
+    add_choice(END, @"At either end", @[ @"Nothing", @"One strong click", @"Two strong clicks" ]);
+    add_choice(SOUND, @"Click sound", @[ @"None", @"Tink", @"Pop", @"Bottle", @"Morse" ]);
+    add_slider(LOUDEST, @"Loudest volume");
     add_switch(REVERSE, @"Turn the other way round");
-    add_heading(@"The dial");
-    add_choice(LOOK, @"Look", @[ @"Bottle cap", @"Smooth knob", @"Ring only" ]);
-    add_control(RED, @"Colour", [[NSColorWell alloc] initWithFrame:NSMakeRect(LEFT, row_y - 2, 48, 24)]);
-    add_slider(SIZE, @"Size");
-    add_choice(PLACE, @"Appears", @[ @"At the pointer", @"Middle of the screen", @"Bottom of the screen",
-                                     @"Top right corner", @"Nowhere" ]);
-    add_slider(STAY, @"Stays for");
+    add_heading(@"The app");
+    add_choice(ICON, @"Menu bar icon", @[ kIcons[0], kIcons[1], kIcons[2], kIcons[3], kIcons[4] ]);
+    add_switch(HELLO, @"Show a hint when it starts");
 
-    NSButton *reset = [[NSButton alloc] initWithFrame:NSMakeRect(440, 24, 160, 28)];
+    column = COLUMN;
+    row_y = HEIGHT - 240;
+    add_heading(@"The dial");
+    add_choice(LOOK, @"Look", @[ @"Bottle cap", @"Smooth knob", @"Ring only", @"Vinyl record", @"Dots" ]);
+    add_control(RED, @"Colour", [[NSColorWell alloc] initWithFrame:NSMakeRect(column + LEFT, row_y - 2, 48, 24)]);
+    add_choice(RING, @"Ring colour", @[ @"Automatic", @"Black or white", @"Same as the dial", @"Green to red" ]);
+    add_choice(BACK, @"Background", @[ @"Dark", @"Light", @"None" ]);
+    add_slider(SIZE, @"Size");
+    add_slider(OPACITY, @"Opacity");
+    add_choice(PLACE, @"Appears", @[ @"At the pointer", @"Middle of the screen", @"Bottom of the screen",
+                                     @"Top right corner", @"Top of the screen", @"Top left corner", @"Nowhere" ]);
+    add_slider(STAY, @"Stays for");
+    add_switch(NUMBER, @"Show the number");
+
+    NSButton *reset = [[NSButton alloc] initWithFrame:NSMakeRect(WIDTH - 184, 20, 160, 28)];
     [reset setTitle:@"Reset to defaults"];
     [reset setBezelStyle:NSBezelStyleRounded];
     [reset setTarget:app];
     [reset setAction:@selector(resetSettings:)];
     [[window contentView] addSubview:reset];
-    preview = [[DialView alloc] initWithFrame:NSMakeRect(420, 250, 200, 200)];
+    preview = [[DialView alloc] initWithFrame:NSMakeRect(COLUMN + 125, HEIGHT - 220, 200, 200)];
     [[window contentView] addSubview:preview];
     [window center];
 }
@@ -612,7 +708,24 @@ static void make_settings_window(void) {
         change(i, [(NSButton *)c state] != 0);
     }
     if (i == ACTION && set[ACTION] == ARROWS) pf_may_press_keys(true);
-    if (i == FIRM || i == CLICKS) click(true);
+    if (i == FIRM || i == CLICKS || i == SOUND) click(false);
+    if (i == ACCENT && set[ACCENT]) click(true);
+    if (i == END) click_at_end();
+    refresh_settings();
+}
+
+- (void)clickAgain { click(true); }
+
+- (void)chooseFeel:(NSMenuItem *)item {
+    int i = (int)[item tag];
+    [self letGo];
+    change(CLICKS, kFeels[i].clicks);
+    change(FIRM, kFeels[i].firm);
+    change(ACCENT, kFeels[i].accent);
+    change(END, kFeels[i].end);
+    change(SOUND, kFeels[i].sound);
+    change(BOOST, kFeels[i].boost);
+    click(false);
     refresh_settings();
 }
 
@@ -636,7 +749,7 @@ static void make_settings_window(void) {
     if (held && now - last_frame > 0.3) use(knob_feed(&knob, now, NULL, 0, (KnobHint){ false, false, false }));
     if (held || now < leave_at) return;
     double left = 1 - (now - leave_at) / FADE;
-    if (left > 0) { [panel setAlphaValue:left]; return; }
+    if (left > 0) { [panel setAlphaValue:left * opacity]; return; }
     [panel orderOut:nil];
     take_events(false);
     [timer invalidate];
@@ -738,6 +851,15 @@ static NSMenuItem *add(NSMenu *menu, NSString *title, SEL action) {
     }
     [add(menu, @"Learn a cap…", @selector(learnCap:)) setEnabled:knob.ncaps < KNOB_MAX_CAPS];
     [menu addItem:[NSMenuItem separatorItem]];
+    NSMenu *feels = [[NSMenu alloc] initWithTitle:@""];
+    [feels setAutoenablesItems:NO];
+    for (int i = 0; i < FEELS; i++) {
+        NSMenuItem *item = add(feels, kFeels[i].name, @selector(chooseFeel:));
+        [item setTag:i];
+        [item setState:set[CLICKS] == kFeels[i].clicks && set[FIRM] == kFeels[i].firm && set[ACCENT] == kFeels[i].accent
+                       && set[END] == kFeels[i].end && set[SOUND] == kFeels[i].sound && set[BOOST] == kFeels[i].boost];
+    }
+    [add(menu, @"Feel", NULL) setSubmenu:feels];
     add(menu, @"Settings…", @selector(showSettings:));
     add(menu, @"It missed that: save the last 30 seconds", @selector(saveMoments:));
     [menu addItem:[NSMenuItem separatorItem]];
@@ -759,11 +881,11 @@ static NSMenuItem *add(NSMenu *menu, NSString *title, SEL action) {
     }
     if (streaming) return;
     status = KEEP([[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]);
-    [[status button] setTitle:@"◉"];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     [menu setDelegate:self];
     [status setMenu:menu];
     apply_settings();
+    if (!set[HELLO]) return;
     if (set[KEY] != KEY_NONE) show_message(kKeyNames[(int)set[KEY]], @"+ two-finger swipe", 3);
     else show_message(@"Ready", set[TWIST] ? @"twist two fingers" : @"twist a cap", 3);
 }

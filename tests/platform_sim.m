@@ -165,7 +165,7 @@ bool pf_tick(bool strong) {
     fflush(stdout);
     return true;
 }
-bool pf_firm_clicks(bool on) { return on; }
+Firmness pf_firmness(Firmness wanted) { return wanted; }
 bool pf_key_down(Key key) { return option && (int)key == (getenv("HOLD") ? atoi(getenv("HOLD")) : 0); }
 float pf_brightness(void) { return brightness; }
 void pf_set_brightness(float v) { brightness = v; }

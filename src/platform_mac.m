@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "platform.h"
 
@@ -150,28 +151,40 @@ void pf_trackpad_size(float *width, float *height) {
 // Apple's public haptics are the careful choice, but macOS is known to skip
 // them for apps in the background. Firm clicks ask the motor for one of its own
 // built-in clicks instead, at normal strength, through a private call.
-static bool firm;
+static Firmness firmness;
 static CFTypeRef actuator;
 static dispatch_queue_t motor;
 
-static void play(void *strong) {
+// The motor's own clicks by number, and how often: 3 is light, 4 is medium and 6 is strong.
+// Nothing is stronger than 6, so there a strong click is two in quick succession.
+static const int kMotor[][2][2] = {
+    [FIRM_LIGHT] = { { 3, 1 }, { 4, 1 } },
+    [FIRM_MEDIUM] = { { 4, 1 }, { 6, 1 } },
+    [FIRM_STRONG] = { { 6, 1 }, { 6, 2 } },
+};
+
+static void play(void *context) {
+    const int *click = context;
     uint64_t id = 0;
     if (!actuator && device && DeviceGetDeviceID(device, &id) == 0) {
         actuator = ActuatorCreateFromDeviceID(id);
         if (actuator) ActuatorOpen(actuator, 0);
     }
     if (!actuator) return;
-    ActuatorActuate(actuator, strong ? 6 : 4, 0, 0, 0);
-    // On M3 an open motor is reported to play only once.
-    ActuatorClose(actuator);
-    ActuatorOpen(actuator, 0);
+    for (int i = 0; i < click[1]; i++) {
+        if (i) usleep(15000);
+        ActuatorActuate(actuator, click[0], 0, 0, 0);
+        // On M3 an open motor is reported to play only once.
+        ActuatorClose(actuator);
+        ActuatorOpen(actuator, 0);
+    }
 }
 
-bool pf_firm_clicks(bool on) {
-    firm = on && DeviceGetDeviceID && ActuatorCreateFromDeviceID && ActuatorOpen && ActuatorClose
-        && ActuatorActuate;
-    if (firm && !motor) motor = dispatch_queue_create("twistoff.motor", DISPATCH_QUEUE_SERIAL);
-    return firm;
+Firmness pf_firmness(Firmness wanted) {
+    bool can = DeviceGetDeviceID && ActuatorCreateFromDeviceID && ActuatorOpen && ActuatorClose && ActuatorActuate;
+    firmness = can || wanted == FIRM_NONE ? wanted : FIRM_APPLE;
+    if (!motor) motor = dispatch_queue_create("twistoff.motor", DISPATCH_QUEUE_SERIAL);
+    return firmness;
 }
 
 bool pf_tick(bool strong) {
@@ -179,8 +192,9 @@ bool pf_tick(bool strong) {
     double now = pf_now();
     if (now - last < 0.03 && !strong) return false;  // faster than this is a buzz, not clicks
     last = now;
-    if (firm) {
-        dispatch_async_f(motor, strong ? &firm : NULL, play);
+    if (firmness == FIRM_NONE) return true;
+    if (firmness != FIRM_APPLE) {
+        dispatch_async_f(motor, (void *)&kMotor[firmness][strong], play);
         return true;
     }
     [[NSHapticFeedbackManager defaultPerformer]

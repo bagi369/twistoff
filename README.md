@@ -36,7 +36,7 @@ There are three ways to turn it, and all of them work at any time:
 - **Turn two fingers** like the lid of a jar, with no key held.
 - **Twist a cap.** Press it to mute.
 
-Every change clicks. From silent to full is 100 clicks, one for every 1%, unless you choose fewer and larger steps. If you
+Every change clicks. From silent to full is 32 clicks, unless you choose another number, up to one for every 1%. If you
 turn faster than the trackpad can click, each click moves it a little further.
 
 ### Make it yours
@@ -45,8 +45,14 @@ turn faster than the trackpad can click, each click moves it a little further.
 
 - **What it does.** Fingers can control the volume, the screen brightness or the arrow keys. The key to hold can be ⌥, ⌃,
   ⇧, ⌘ or fn, and twisting without a key can be switched off.
-- **How it feels.** Speed, direction, how many clicks there are, and how firm they are.
-- **The dial.** Bottle cap, smooth knob or plain ring, in any colour and size, at the pointer, elsewhere or hidden.
+- **How it feels.** Speed, direction, how many clicks there are and how strong: Apple's gentle ones, three levels of
+  firm, or none. Stronger clicks at halfway, every quarter or every 10%, what happens at either end, a click sound,
+  quick turns that go further, and a loudest volume it will not turn past.
+- **The dial.** Bottle cap, smooth knob, plain ring, vinyl record or dots, with its colours, background, size and opacity,
+  at the pointer, elsewhere or hidden.
+- **The app.** Its menu bar icon, and whether it shows a hint when it starts.
+
+**Feel** in the menu sets several of these at once, from *Whisper* to *Bank vault*.
 
 The same settings can be made from a terminal, before starting the app: `defaults write twistoff speed 1.5`. The names
 are in `kSettings` in `src/main.m`.
@@ -91,8 +97,8 @@ make check    # does your trackpad see your cap? takes about a minute
 - **A wrong guess undoes itself.** If a twist turns out to be a swipe, the volume goes back to where it was.
 - **The dial stays out of the way.** It sits under the pointer, but scrolls and clicks go through it until it is sure the
   knob is meant. Then it takes them, so that the page behind keeps still.
-- **Clicks** use Apple's public haptics, which macOS may skip for an app in the background. *Firmer clicks* plays one of
-  the trackpad's own built-in clicks through a private call instead. It is off unless you turn it on.
+- **Clicks** play the trackpad's own built-in clicks through a private call, at one of three *Firm* levels. *Gentle* uses
+  Apple's public haptics instead, which macOS may skip for an app in the background.
 - **Nothing is sent anywhere.** The last 30 seconds of contacts are kept in memory. They reach a file only through *It
   missed that*, `make check` and `make record`.
 
